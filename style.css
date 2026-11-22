@@ -6,7 +6,8 @@
 .snd-pill {
     position: fixed;
     right: 10px;
-    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+    /* выше поля ввода и кнопок Life и Гардероба справа (их 150 и 210 px от низа) */
+    bottom: calc(270px + env(safe-area-inset-bottom, 0px));
     z-index: 2990;
     width: 44px;
     height: 44px;
@@ -60,6 +61,10 @@
 
 /* ── пульт ── */
 .snd-wrap { position: fixed; inset: 0; z-index: 4000; display: flex; align-items: flex-end; justify-content: center; }
+/* пульт — <dialog>: сбросить рамки диалога, во весь экран, своя подложка */
+dialog.snd-dialog { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: hidden; }
+dialog.snd-dialog:not([open]) { display: none !important; }
+dialog.snd-dialog::backdrop { background: transparent; }
 .snd-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
 .snd-sheet {
     position: relative;

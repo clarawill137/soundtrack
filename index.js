@@ -7,7 +7,7 @@
 //    в приложении «Музыка» или во встроенном плеере Apple.
 
 const MODULE = 'soundtrack';
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const TAG = '[Саундтрек]';
 const META_KEY = 'soundtrack';
 const MK_SRC = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
@@ -711,24 +711,31 @@ function mountPill() {
     let drag = null;
     el.addEventListener('pointerdown', (ev) => {
         drag = { x: ev.clientX, y: ev.clientY, moved: false, r: el.getBoundingClientRect() };
-        try { el.setPointerCapture(ev.pointerId); } catch { /* */ }
     });
     el.addEventListener('pointermove', (ev) => {
         if (!drag) return;
         const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+        // захват — только когда ноту правда тянут: захват с первого касания на айфоне съедал тап
+        if (!drag.moved) { try { el.setPointerCapture(ev.pointerId); } catch { /* */ } }
         drag.moved = true;
         const x = Math.max(4, Math.min(window.innerWidth - drag.r.width - 4, drag.r.left + dx));
         const y = Math.max(4, Math.min(window.innerHeight - drag.r.height - 4, drag.r.top + dy));
         el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.right = 'auto'; el.style.bottom = 'auto';
     });
     let draggedAt = 0;
+    let tappedAt = 0;
     const end = (ev) => {
         if (!drag) return;
         const d = drag;
         drag = null;
         try { el.releasePointerCapture(ev.pointerId); } catch { /* */ }
-        if (!d.moved) return;
+        if (!d.moved) {
+            // тап: пульт открываем сразу, не дожидаясь click (его айфон может и не прислать);
+            // «включить музыку» оставляем click — его Safari считает жестом для звука
+            if (ev.type === 'pointerup' && !wantsSoundTap()) { tappedAt = Date.now(); onPillTap(); }
+            return;
+        }
         draggedAt = Date.now();
         const r = el.getBoundingClientRect();
         settings().pillPos = { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight };
@@ -737,13 +744,15 @@ function mountPill() {
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
     // сам тап — по click: Safari считает его настоящим жестом и разрешает звук
-    el.addEventListener('click', () => { if (Date.now() - draggedAt > 400) onPillTap(); });
+    el.addEventListener('click', () => { if (Date.now() - draggedAt > 400 && Date.now() - tappedAt > 700) onPillTap(); });
     window.addEventListener('resize', () => placePill(el));
 }
 
+/** Нота ждёт тапа, чтобы пошёл звук (MusicKit, очередь готова). */
+const wantsSoundTap = () => st.engine === 'kit' && st.needTap && authed() && st.queued === st.mood && queueLen() > 0;
 /** Тап по ноте: если музыка ждёт тапа — включаем сразу (это и есть нужный телефону тап), иначе открываем пульт. */
 function onPillTap() {
-    if (st.engine === 'kit' && st.needTap && authed() && st.queued === st.mood && queueLen() > 0) { togglePlay(); return; }
+    if (wantsSoundTap()) { togglePlay(); return; }
     toggleSheet();
 }
 
@@ -760,15 +769,15 @@ function renderPill() {
 
 // ───────────── пульт ─────────────
 
-const sheetOpen = () => { const w = document.getElementById('snd_sheet'); return !!w && !w.hidden; };
+const sheetOpen = () => { const w = document.getElementById('snd_sheet'); return !!w && (w.open ?? !w.hidden); };
 
 function mountSheet() {
     let w = document.getElementById('snd_sheet');
     if (w) return w;
-    w = document.createElement('div');
+    // <dialog> + showModal — верхний слой браузера: поверх таверны и чужих панелей (на айфоне обычный div они перекрывают)
+    w = document.createElement('dialog');
     w.id = 'snd_sheet';
-    w.className = 'snd-wrap';
-    w.hidden = true;
+    w.className = 'snd-wrap snd-dialog';
     w.innerHTML = `
       <div class="snd-backdrop" data-snd="close"></div>
       <div class="snd-sheet" role="dialog" aria-label="Саундтрек">
@@ -778,6 +787,7 @@ function mountSheet() {
         <div class="snd-foot"></div>
       </div>`;
     document.body.appendChild(w);
+    w.addEventListener('cancel', (ev) => { ev.preventDefault(); closeSheet(); });
     w.addEventListener('click', onSheetClick);
     w.addEventListener('input', (ev) => {
         if (ev.target.matches('[data-snd="vol"]')) { settings().volume = Number(ev.target.value) || 0; setVol(targetVol()); save(); }
@@ -787,14 +797,14 @@ function mountSheet() {
 
 function openSheet() {
     const w = mountSheet();
-    w.hidden = false;
+    if (!w.open) { st.openedAt = Date.now(); try { w.showModal(); } catch { w.setAttribute('open', ''); } }
     if (st.engine !== 'kit') st.needTap = false;
     renderAll();
 }
 function closeSheet() {
     const w = document.getElementById('snd_sheet');
     if (!w) return;
-    w.hidden = true;
+    try { w.close(); } catch { w.removeAttribute('open'); }
     const box = w.querySelector('.snd-embed');
     box.hidden = true;
     box.innerHTML = '';   // плеер Apple не держим в фоне
@@ -818,7 +828,7 @@ function statusLine() {
 
 function renderSheet() {
     const w = document.getElementById('snd_sheet');
-    if (!w || w.hidden) return;
+    if (!w || !w.open) return;
     const s = settings();
     const m = moodBy(st.mood);
     const kit = st.engine === 'kit';
@@ -874,6 +884,8 @@ function onSheetClick(ev) {
     const el = ev.target.closest('[data-snd]');
     if (!el) return;
     const act = el.dataset.snd;
+    // пульт открылся по касанию ноты — click того же касания прилетает уже в подложку; его не считаем
+    if (act === 'close' && Date.now() - (st.openedAt || 0) < 450) return;
     if (act === 'close') closeSheet();
     else if (act === 'play') togglePlay();
     else if (act === 'prev') skip(-1);
