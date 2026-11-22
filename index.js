@@ -7,7 +7,7 @@
 //    в приложении «Музыка» или во встроенном плеере Apple.
 
 const MODULE = 'soundtrack';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const TAG = '[Саундтрек]';
 const META_KEY = 'soundtrack';
 const MK_SRC = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
@@ -62,6 +62,7 @@ const DEFAULTS = {
     pillPos: null,       // {x, y} — доли экрана, если ноту перетаскивали
     embed: true,         // встроенный плеер Apple в режиме ссылок
     moods: null,
+    eras: {},            // плейлисты эпох (ядро «Священный таймлайн»): { эпоха: { настроение | '*': плейлист } }
 };
 
 const ctx = () => SillyTavern.getContext();
@@ -79,11 +80,47 @@ function settings() {
     const s = ext[MODULE];
     for (const [k, v] of Object.entries(DEFAULTS)) if (s[k] === undefined) s[k] = v;
     if (!Array.isArray(s.moods)) s.moods = DEFAULT_MOODS.map(m => ({ ...m, pl: null }));
+    if (!s.eras || typeof s.eras !== 'object') s.eras = {};
     return s;
 }
 const save = () => { try { ctx().saveSettingsDebounced(); } catch { /* */ } };
 
-const moods = () => settings().moods;
+// ───────────── эпохи ─────────────
+// Ядро «Священный таймлайн» знает эпоху чата. В эпохе мира по умолчанию (основная ролка) и вне мира — обычные
+// плейлисты настроений. В другой эпохе — свои: плейлист настроения для эпохи, иначе плейлист эпохи на всё; эпоха без
+// своих плейлистов играет обычные, как раньше.
+
+/** { id, label, year, other } — эпоха чата; other — не эпоха мира по умолчанию. */
+function eraNow() {
+    try {
+        const x = globalThis.SacredTimeline?.context?.();
+        const id = String(x?.era?.id || '');
+        const def = String(x?.world?.defaultEra || '');
+        const year = parseInt(String(x?.era?.from || x?.date || id), 10) || 0;
+        return { id, label: String(x?.era?.label || x?.era?.name || id), year, other: !!id && !!def && id !== def };
+    } catch { return { id: '', label: '', year: 0, other: false }; }
+}
+const eraSet = (id) => settings().eras?.[id] || null;
+const eraHas = (id) => Object.values(eraSet(id) || {}).some(p => p?.id);
+/** Плейлист настроения для этого чата. */
+function plOf(m) {
+    const e = eraNow();
+    if (!e.other || !eraHas(e.id)) return m?.pl || null;
+    const set = eraSet(e.id);
+    return set[m.key] || set['*'] || null;
+}
+/** Какой плейлист правит настройка: в чате другой эпохи — её, иначе обычный. */
+function editPl(m) { const e = eraNow(); return e.other ? (eraSet(e.id)?.[m.key] || null) : (m.pl || null); }
+function setEditPl(m, pl) {
+    const e = eraNow();
+    if (!e.other) { m.pl = pl; return; }
+    const all = settings().eras;
+    const set = all[e.id] || (all[e.id] = {});
+    if (pl) set[m.key] = pl; else delete set[m.key];
+}
+
+/** Настроения с плейлистами этого чата (копии — для игры; правка — через settings().moods). */
+const moods = () => settings().moods.map(m => ({ ...m, pl: plOf(m) }));
 const moodBy = (key) => moods().find(m => m.key === key) || null;
 const ready = () => moods().filter(m => m.pl?.id);
 const label = (m) => (m ? `${m.icon ? `${m.icon} ` : ''}${m.name || m.key}` : '');
@@ -856,8 +893,28 @@ function renderAll() {
 // ───────────── настройки ─────────────
 
 function plLabel(m) {
-    if (!m.pl?.id) return 'плейлист не задан';
-    return `${isLibId(m.pl.id) ? '📚 ' : ''}${m.pl.name || m.pl.id}`;
+    const pl = editPl(m);
+    if (!pl?.id) {
+        const e = eraNow();
+        const all = e.other ? eraSet(e.id)?.['*'] : null;
+        return all?.id ? `плейлист эпохи: ${all.name || all.id}` : e.other && !eraHas(e.id) && m.pl?.id ? `обычный: ${m.pl.name || m.pl.id}` : 'плейлист не задан';
+    }
+    return `${isLibId(pl.id) ? '📚 ' : ''}${pl.name || pl.id}`;
+}
+
+/** Блок эпохи в настройках: чей плейлист правится и плейлист эпохи на все настроения. */
+function eraHtml() {
+    const e = eraNow();
+    if (!e.id) return '';
+    if (!e.other) return `<small class="snd-era">🕰 Эпоха чата — ${esc(e.label)} (основная): ниже — обычные плейлисты. В чатах других эпох здесь правятся их плейлисты.</small>`;
+    const all = eraSet(e.id)?.['*'];
+    const hint = e.year && e.year < 1960
+        ? ' В поиске Музыки: swing, big band, Glenn Miller, Andrews Sisters, Billie Holiday, 1940s.'
+        : '';
+    return `<div class="snd-era">
+        <small>🕰 Эпоха чата — <b>${esc(e.label)}</b>: ниже плейлисты этой эпохи. У настроения нет своего — играет плейлист эпохи; у эпохи нет ничего — обычные.${hint}</small>
+        <input class="text_pole" data-snd-era="*" value="${esc(all?.url || '')}" placeholder="плейлист эпохи — на все настроения (ссылка Apple Music)" inputmode="url" autocapitalize="off" autocorrect="off">
+      </div>`;
 }
 
 function engineHtml() {
@@ -895,16 +952,17 @@ function renderSettings() {
           <select class="text_pole" data-snd-set="profile"><option value="">— выбери —</option>${profs.map(p => `<option value="${esc(p.name)}" ${p.name === s.profile ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
           ${st.detectErr ? `<small class="snd-warn">Модель в последний раз не ответила: ${esc(st.detectErr)}</small>` : ''}
           <label>Настроения и плейлисты <small>(тап — раскрыть; ссылка: «Поделиться → Скопировать ссылку» в Музыке)</small></label>
+          ${eraHtml()}
           <div class="snd-moods">${s.moods.map((m, i) => `
             <details class="snd-m" data-i="${i}" ${st.openMood === m.key ? 'open' : ''}>
-              <summary><span class="snd-m-name">${esc(label(m))}</span><span class="snd-m-pl${m.pl?.id ? '' : ' snd-dim'}">${esc(plLabel(m))}</span></summary>
+              <summary><span class="snd-m-name">${esc(label(m))}</span><span class="snd-m-pl${editPl(m)?.id ? '' : ' snd-dim'}">${esc(plLabel(m))}</span></summary>
               <div class="snd-m-body">
                 <div class="snd-m-line">
                   <input class="text_pole snd-m-icon" data-snd-m="icon" value="${esc(m.icon)}" placeholder="🎵">
                   <input class="text_pole" data-snd-m="name" value="${esc(m.name)}" placeholder="название">
                 </div>
                 <input class="text_pole" data-snd-m="hint" value="${esc(m.hint)}" placeholder="когда включать — подсказка модели">
-                <input class="text_pole" data-snd-m="url" value="${esc(m.pl?.url || '')}" placeholder="ссылка на плейлист или альбом Apple Music" inputmode="url" autocapitalize="off" autocorrect="off">
+                <input class="text_pole" data-snd-m="url" value="${esc(editPl(m)?.url || '')}" placeholder="ссылка на плейлист или альбом Apple Music" inputmode="url" autocapitalize="off" autocorrect="off">
                 <div class="snd-m-line">
                   ${kit ? '<div class="menu_button" data-snd-act="lib">📚 Из медиатеки</div>' : ''}
                   <div class="menu_button" data-snd-act="try">Включить</div>
@@ -956,12 +1014,29 @@ function refreshRow(d, m) {
     d.querySelector('.snd-m-name').textContent = label(m);
     const pl = d.querySelector('.snd-m-pl');
     pl.textContent = plLabel(m);
-    pl.classList.toggle('snd-dim', !m.pl?.id);
+    pl.classList.toggle('snd-dim', !editPl(m)?.id);
 }
 
 function onSettingsChange(ev) {
     const el = ev.target;
     const s = settings();
+    if (el.dataset.sndEra) {
+        const e = eraNow();
+        if (!e.other) return;
+        const v = el.value.trim();
+        const set = s.eras[e.id] || (s.eras[e.id] = {});
+        if (!v) delete set['*'];
+        else {
+            const pl = parseAppleUrl(v);
+            if (!pl) { toast('warning', 'Это не похоже на ссылку плейлиста или альбома Apple Music'); return; }
+            set['*'] = pl;
+            el.value = pl.url;
+        }
+        save();
+        renderSettings();
+        renderAll();
+        return;
+    }
     if (el.dataset.sndM) {
         const row = rowMood(el);
         if (!row) return;
@@ -969,11 +1044,11 @@ function onSettingsChange(ev) {
         const k = el.dataset.sndM;
         if (k === 'url') {
             const v = el.value.trim();
-            if (!v) { if (m.pl?.url) m.pl = null; }
+            if (!v) { if (editPl(m)?.url) setEditPl(m, null); }
             else {
                 const pl = parseAppleUrl(v);
                 if (!pl) { toast('warning', 'Это не похоже на ссылку плейлиста или альбома Apple Music'); return; }
-                m.pl = pl;
+                setEditPl(m, pl);
                 el.value = pl.url;
             }
         } else {
@@ -1022,13 +1097,13 @@ function onSettingsClick(ev) {
         renderSettings();
         renderAll();
     } else if (act === 'clear') {
-        m.pl = null;
+        setEditPl(m, null);
         d.querySelector('[data-snd-m="url"]').value = '';
         save();
         refreshRow(d, m);
         renderAll();
     } else if (act === 'try') {
-        if (m.pl?.id) { switchMood(m.key); if (st.engine !== 'kit') openSheet(); }
+        if (plOf(m)?.id) { switchMood(m.key); if (st.engine !== 'kit') openSheet(); }
         else toast('info', 'Сначала дай этому настроению плейлист');
     } else if (act === 'lib') {
         pickFromLibrary(m, d);
@@ -1057,7 +1132,7 @@ async function pickFromLibrary(m, d) {
         if (el.dataset.pick !== 'close') {
             const p = list[Number(el.dataset.pick)];
             if (p) {
-                m.pl = { id: p.id, kind: 'playlist', name: p.name, url: '', sf: '' };
+                setEditPl(m, { id: p.id, kind: 'playlist', name: p.name, url: '', sf: '' });
                 save();
                 if (d.isConnected) { d.querySelector('[data-snd-m="url"]').value = ''; refreshRow(d, m); }
                 renderAll();
@@ -1144,6 +1219,8 @@ jQuery(async () => {
     if (E.CHARACTER_MESSAGE_RENDERED) eventSource.on(E.CHARACTER_MESSAGE_RENDERED, onAi);
     else if (E.MESSAGE_RECEIVED) eventSource.on(E.MESSAGE_RECEIVED, onAi);
     if (E.CHAT_CHANGED) eventSource.on(E.CHAT_CHANGED, onChatChanged);
+    // ядро узнало эпоху чата — плейлисты могли смениться
+    eventSource.on('sacred-timeline:changed', () => { renderSettings(); onChatChanged(); });
     if (E.APP_READY) eventSource.on(E.APP_READY, () => { renderSettings(); mountWand(); onChatChanged(); });
     // вернулась в Safari после сна или другой вкладки — пост мог прийти без события
     document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(1500); });
