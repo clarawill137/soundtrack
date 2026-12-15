@@ -142,3 +142,17 @@ dialog.snd-dialog::backdrop { background: transparent; }
 #snd_settings .snd-m-line .snd-m-icon { flex: 0 0 52px; text-align: center; }
 #snd_settings .snd-m-line .menu_button { margin: 0; }
 #snd_settings .snd-m-body > .text_pole { margin: 0; }
+
+/* 0.3 — треки под момент, мем, фон без модели */
+.snd-trs { display: grid; gap: 8px; margin: 10px 0 4px; }
+.snd-tr-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.snd-tr-top select { margin-left: auto; max-width: 9em; }
+.snd-tr { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); }
+.snd-tr.on { border-color: rgba(250, 120, 150, .55); }
+.snd-tr img, .snd-tr-ph { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex: none; display: grid; place-items: center; background: rgba(255, 255, 255, .06); }
+.snd-tr-m { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.snd-tr-m b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd-tr-m small, .snd-tr-m i { font-size: 12px; opacity: .7; }
+.snd-tr-b { display: flex; gap: 4px; flex: none; }
+.snd-tr-b .snd-btn { width: 32px; height: 32px; font-size: 14px; }
+.snd-tr-free { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

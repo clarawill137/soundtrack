@@ -6,8 +6,10 @@
 //  • Ссылки — без токена: нота подсвечивается при смене настроения, тап открывает плейлист
 //    в приложении «Музыка» или во встроенном плеере Apple.
 
+import * as T from './tracks.js';
+
 const MODULE = 'soundtrack';
-const VERSION = '0.2.1';
+const VERSION = '0.3.0';
 const TAG = '[Саундтрек]';
 const META_KEY = 'soundtrack';
 const MK_SRC = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
@@ -299,7 +301,8 @@ function schedule(ms = 2500) {
 async function analyze({ manual = false } = {}) {
     const s = settings();
     if (!s.enabled || (!manual && !s.auto)) return;
-    const list = ready();
+    // 0.3: в режиме «фон без модели и подписки» плейлисты не нужны — все настроения
+    const list = s.free ? moods() : ready();
     if (!list.length) { if (manual) toast('info', 'Сначала задай плейлисты: Расширения → 🎵 Саундтрек'); return; }
     if (st.analyzing) { st.again = true; return; }
     const fp = fingerprint();
@@ -622,9 +625,11 @@ async function stopAll() {
 async function switchMood(key, { auto = false } = {}) {
     const m = moodBy(key);
     if (!m) return;
+    // 0.3: фон без модели и подписки — свободные треки по настроению, плейлист не нужен
+    if (settings().free) { st.mood = key; try { metaObj().mood = key; ctx().saveMetadataDebounced?.(); } catch { /* */ } T.freeMood(key); if (!m.pl?.id) { renderAll(); return; } }
     if (!m.pl?.id) { if (!auto) toast('info', `У «${m.name}» нет плейлиста: Расширения → 🎵 Саундтрек`); return; }
     st.mood = key;
-    try { const md = ctx().chatMetadata; if (md) { md[META_KEY] = { mood: key }; ctx().saveMetadataDebounced?.(); } } catch { /* */ }
+    try { const md = ctx().chatMetadata; if (md) { md[META_KEY] = { ...(md[META_KEY] && typeof md[META_KEY] === 'object' ? md[META_KEY] : {}), mood: key }; ctx().saveMetadataDebounced?.(); } } catch { /* */ }
     if (st.engine === 'kit' && authed()) {
         // сами включаем только если музыка уже идёт; с паузы — запоминаем настроение и тихо готовим очередь
         if (auto && !st.live) { renderAll(); kitPrepare(m); return; }
@@ -784,6 +789,7 @@ function mountSheet() {
         <div class="snd-top"></div>
         <div class="snd-embed" hidden></div>
         <div class="snd-chips"></div>
+        <div class="snd-trs-box"></div>
         <div class="snd-foot"></div>
       </div>`;
     document.body.appendChild(w);
@@ -792,6 +798,8 @@ function mountSheet() {
     w.addEventListener('input', (ev) => {
         if (ev.target.matches('[data-snd="vol"]')) { settings().volume = Number(ev.target.value) || 0; setVol(targetVol()); save(); }
     });
+    // 0.3: язык песен — выпадающий список (click его не ловит)
+    w.addEventListener('change', (ev) => { if (ev.target.matches('[data-snd="tr-lang"]')) T.tracksClick('tr-lang', ev.target); });
     return w;
 }
 
@@ -875,6 +883,8 @@ function renderSheet() {
     w.querySelector('.snd-chips').innerHTML = list.length
         ? list.map(x => `<div class="snd-chip${x.key === st.mood ? ' snd-on' : ''}" data-snd="mood" data-key="${esc(x.key)}">${esc(label(x))}</div>`).join('')
         : '<div class="snd-note">Плейлисты ещё не заданы: Расширения → 🎵 Саундтрек.</div>';
+    // 0.3: треки под момент, мем, фон без модели (tracks.js)
+    try { const tb = w.querySelector('.snd-trs-box'); if (tb) tb.innerHTML = T.tracksHtml(); } catch (e) { console.warn(TAG, 'треки', e); }
     w.querySelector('.snd-foot').innerHTML = `
       <label class="checkbox_label"><input type="checkbox" data-snd="auto" ${s.auto ? 'checked' : ''}> сам по сцене</label>
       <div class="menu_button${st.analyzing ? ' disabled' : ''}" data-snd="scan">${st.analyzing ? 'Слушаю сцену…' : '🎧 Какая сейчас сцена?'}</div>`;
@@ -884,6 +894,8 @@ function onSheetClick(ev) {
     const el = ev.target.closest('[data-snd]');
     if (!el) return;
     const act = el.dataset.snd;
+    if (act === 'tr-lang') return;
+    if (T.tracksClick(act, el)) return;
     // пульт открылся по касанию ноты — click того же касания прилетает уже в подложку; его не считаем
     if (act === 'close' && Date.now() - (st.openedAt || 0) < 450) return;
     if (act === 'close') closeSheet();
@@ -1219,8 +1231,29 @@ function onChatChanged() {
     renderAll();
 }
 
+// 0.3: «что звучало» — в шапке чата (по главам Life: Мир → Архив → «Саундтрек»)
+function metaObj() {
+    const c = ctx();
+    const md = c.chatMetadata || (c.chatMetadata = {});
+    if (!md[META_KEY] || typeof md[META_KEY] !== 'object') md[META_KEY] = {};
+    return md[META_KEY];
+}
+function lifeArchive() {
+    const B = globalThis.LifeBridge;
+    if (!B?.register) return false;
+    if (B.modules?.().includes('soundtrack')) return true;
+    B.register({ id: 'soundtrack', archive: { label: 'Саундтрек', html: () => T.archiveHtml() } });
+    return true;
+}
+
 jQuery(async () => {
     settings();
+    T.initTracks({
+        settings, save, ask, recentText, moodBy, st, toast, esc, meta: metaObj, saveMeta: () => { try { ctx().saveMetadataDebounced?.(); } catch { /* */ } },
+        lifeChapters: () => { try { return globalThis.LifeBridge?.api?.chapters?.() || []; } catch { return []; } },
+        render: () => renderSheet(),
+    });
+    if (!lifeArchive()) { let n = 0; const iv = setInterval(() => { if (lifeArchive() || ++n > 30) clearInterval(iv); }, 1000); }
     renderSettings();
     mountPill();
     mountWand();
