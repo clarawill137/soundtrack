@@ -22,6 +22,8 @@
 
 Свободная музыка: «Title» Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 — https://creativecommons.org/licenses/by/4.0/
 
+`Soundtrack.now()` — что играет сейчас: `{ title, artist }` или `null` (для титров Life; 0.3.1).
+
 ## Установка
 
 ```

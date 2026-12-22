@@ -9,7 +9,7 @@
 import * as T from './tracks.js';
 
 const MODULE = 'soundtrack';
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const TAG = '[Саундтрек]';
 const META_KEY = 'soundtrack';
 const MK_SRC = 'https://js-cdn.music.apple.com/musickit/v3/musickit.js';
@@ -1272,6 +1272,8 @@ jQuery(async () => {
     document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && sheetOpen()) closeSheet(); });
     setTimeout(() => boot().catch(e => console.warn(TAG, e)), 2500);
     // для других расширений и отладки из консоли
-    window.Soundtrack = { version: VERSION, state: st, analyze, switchMood, open: openSheet, parseAppleUrl, parseMood, byWords, plain };
+    // now() — что играет: песня (MusicKit) или плейлист настроения (режим ссылок); для титров Life
+    const now = () => { const m = moodBy(st.mood); return st.now?.title ? { ...st.now } : m?.pl?.name ? { title: m.pl.name, artist: '', mood: label(m) } : null; };
+    window.Soundtrack = { version: VERSION, state: st, now, analyze, switchMood, open: openSheet, parseAppleUrl, parseMood, byWords, plain };
     console.log(`${TAG} загружен ${VERSION}`);
 });
